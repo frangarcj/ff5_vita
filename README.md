@@ -24,51 +24,32 @@ In order to properly install the game, you'll have to follow these steps precise
 - Install `libshacccg.suprx`, if you don't have it already, by following [this guide](https://samilops2.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx).
 - Obtain your copy of *Final Fantasy V* legally from the Google Play store in form of an `.apk` file and one or more `.obb` files (usually located inside the `/sdcard/android/obb/com.square_enix.android_googleplay.FFV_GP/`) folder. [You can get all the required files directly from your phone](https://stackoverflow.com/questions/11012976/how-do-i-get-the-apk-of-an-installed-app-without-root-access) or by using an apk extractor you can find in the play store. The apk can be extracted with whatever Zip extractor you prefer (eg: WinZip, WinRar, etc...) since apk is basically a zip file. You can rename `.apk` to `.zip` to open them with your default zip extractor.
 - Copy the `.obb` file to `ux0:data/ff5` and rename it to `main.obb`
-- Open the apk and extract `libff5lib.so` from the `lib/armeabi-v7a` folder to `ux0:data/ff5`.
+- Open the apk and extract `libff5lib.so` from the `lib/armeabi-v7a` folder to `ux0:data/ff5`. The Google Play 1.2.5 build has been tested.
 - Open the apk and extract the `assets` folder contents to `ux0:data/ff5/assets`.
 - Install [FF5.vpk](https://github.com/frangarcj/ff5_vita/releases/latest) on your *PS Vita*.
 
 ## Build Instructions (For Developers)
 
-In order to build the loader, you'll need a [vitasdk](https://github.com/vitasdk) build fully compiled with softfp usage.  
-You can find a precompiled version [here](https://github.com/vitasdk/buildscripts/releases) with the softfp tag for each operating system.
-Additionally, you'll need these libraries to be compiled as well with `-mfloat-abi=softfp` added to their CFLAGS:
+The loader is built with the regular (hard-float) [vitasdk](https://github.com/vitasdk).
+`libff5lib.so` is an Android softfp library, so every function that exchanges
+floating-point values with it is declared with `__attribute__((pcs("aapcs")))`
+in `loader/main.c`. Do not build with the softfp SDK: with it nothing rendered
+by vitaGL reaches the display.
 
-- [libmathneon](https://github.com/Rinnegatamante/math-neon)
+Besides the libraries shipped with vitasdk (vitaShaRK, libmathneon, kubridge,
+sndfile, icu4c, imgui), you'll need:
 
-  - ```bash
-    make install
-    ```
+- [opensles](https://github.com/frangarcj/opensles), with its native SCE threading backend
 
-- [vitaShaRK](https://github.com/Rinnegatamante/vitaShaRK)
-
-  - ```bash
-    make install
-    ```
-
-- [kubridge](https://github.com/TheOfficialFloW/kubridge)
-
-  - ```bash
-    mkdir build && cd build
-    cmake .. && make install
-    ```
+  - ````bash
+    make -C libopensles HAVE_SCE_THREADS=1 HAVE_PTHREAD=0 install
+    ````
 
 - [vitaGL](https://github.com/Rinnegatamante/vitaGL)
 
   - ````bash
-    make SOFTFP_ABI=1 NO_DEBUG=1 NO_TEX_COMBINER=1 MATH_SPEEDHACK=1 PHYCONT_ON_DEMAND=1 install
+    make NO_DEBUG=1 NO_TEX_COMBINER=1 MATH_SPEEDHACK=1 NO_SPLASHSCREEN=1 install
     ````
-
-- [opensles](https://github.com/frangarcj/opensles)
-
-  - ````bash
-    cd libopensles
-    make install
-    ````
-Finally, you'll need these libraries recompiled with `-mfloat-abi=softfp` from [vitasdk/packages](https://github.com/vitasdk/packages):
-- sndfile
-- SDL
-- icu4c
 
 After all these requirements are met, you can compile the loader with the following commands:
 
@@ -77,7 +58,7 @@ mkdir build && cd build
 cmake .. && make
 ```
 
-You can also use [vitasdk/vitasdk-softfp](https://hub.docker.com/r/vitasdk/vitasdk-softfp) with Docker. See [compilation.yml](https://github.com/frangarcj/ff5_vita/blob/master/.github/workflows/compilation.yml).
+You can also use [vitasdk/vitasdk](https://hub.docker.com/r/vitasdk/vitasdk) with Docker. See [compilation.yml](https://github.com/frangarcj/ff5_vita/blob/master/.github/workflows/compilation.yml) for the exact pinned versions.
 
 ## Credits
 

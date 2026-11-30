@@ -13,7 +13,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: vitasdk/vitasdk-softfp:nightly-20261029@sha256:99814094e0240b7ebe8700ba3742ee761bbcfb22bf8eedeac8db5c1dbe3e3d32
+    # Hard-float SDK: the vitasdk-softfp image builds a loader whose vitaGL
+    # output never reaches the display (see CHANGELOG 1.2).
+    container: vitasdk/vitasdk@sha256:84c96c1668e25b4c5ac20412fba049f54afbaf6bb042fa8024b8197f34249b2c
     steps:
     - uses: actions/checkout@v4
       with:
@@ -21,9 +23,13 @@ jobs:
 
     - name: Install dependencies
       run: |
+        git clone https://github.com/frangarcj/opensles.git
+        git -C opensles checkout e13877791c36b7bb5f952f2e476314c373f77d68
+        make -C opensles/libopensles HAVE_SCE_THREADS=1 HAVE_PTHREAD=0 -j$(nproc)
+        make -C opensles/libopensles HAVE_SCE_THREADS=1 HAVE_PTHREAD=0 install
         git clone https://github.com/Rinnegatamante/vitaGL.git
         git -C vitaGL checkout 2bdbe895ddc6a7e410a9ea55a8f53d8173c61ad8
-        make -C vitaGL SOFTFP_ABI=1 NO_DEBUG=1 NO_TEX_COMBINER=1 MATH_SPEEDHACK=1 -j$(nproc) install
+        make -C vitaGL NO_DEBUG=1 NO_TEX_COMBINER=1 MATH_SPEEDHACK=1 NO_SPLASHSCREEN=1 -j$(nproc) install
 
     - name: Compile project
       run: |
@@ -38,7 +44,8 @@ jobs:
         {
           printf 'Source commit: %s\n' "$GITHUB_SHA"
           printf 'VitaGL commit: %s\n' '2bdbe895ddc6a7e410a9ea55a8f53d8173c61ad8'
-          printf 'VitaSDK image: %s\n' 'vitasdk/vitasdk-softfp:nightly-20261029@sha256:99814094e0240b7ebe8700ba3742ee761bbcfb22bf8eedeac8db5c1dbe3e3d32'
+          printf 'OpenSLES commit: %s\n' 'e13877791c36b7bb5f952f2e476314c373f77d68'
+          printf 'VitaSDK image: %s\n' 'vitasdk/vitasdk@sha256:84c96c1668e25b4c5ac20412fba049f54afbaf6bb042fa8024b8197f34249b2c'
           arm-vita-eabi-gcc --version
         } > build/release/BUILD-INFO.txt
         python3 - <<'PY'

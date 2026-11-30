@@ -45,6 +45,12 @@
 #include "main.h"
 #include "so_util.h"
 
+// libff5lib.so is an Android armeabi-v7a library and therefore uses the base
+// AAPCS ("softfp") calling convention, while the loader is built hard-float.
+// Every function that exchanges float/double values with the game is marked
+// SFP so the compiler moves those values between VFP and core registers.
+#define SFP __attribute__((pcs("aapcs")))
+
 float postfx_pos[8] = {-1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f};
 
 float postfx_texcoord[8] = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f};
@@ -183,7 +189,9 @@ enum MethodIDs {
   OPEN_FILE,
   GET_FILE_SIZE,
   CLOSE_FILE,
-  LOAD_FILE_SIZE
+  LOAD_FILE_SIZE,
+  GET_BATTERY_STATE,
+  GET_BATTERY_LEVEL
 } MethodIDs;
 
 typedef struct {
@@ -216,7 +224,10 @@ static NameToMethodID name_to_method_ids[] = {
     {"isOKAchievement", IS_OK_ACHIEVEMENT},
     {"openFile", OPEN_FILE},
     {"getFileSize", GET_FILE_SIZE},
-    {"closeFile", CLOSE_FILE}};
+    {"closeFile", CLOSE_FILE},
+    // Queried every frame by the Google Play 1.2.5 build.
+    {"GetBatteryState", GET_BATTERY_STATE},
+    {"GetBatteryLevel", GET_BATTERY_LEVEL}};
 
 int GetMethodID(void *env, void *class, const char *name, const char *sig) {
 
@@ -259,7 +270,8 @@ int CallBooleanMethodV(void *env, void *obj, int methodID, uintptr_t *args) {
   }
 }
 
-float CallFloatMethodV(void *env, void *obj, int methodID, uintptr_t *args) {
+SFP float CallFloatMethodV(void *env, void *obj, int methodID,
+                           uintptr_t *args) {
   return 0.0f;
 }
 
@@ -365,12 +377,18 @@ int CallStaticIntMethodV(void *env, void *obj, int methodID, uintptr_t *args) {
     return 0;
   case GET_FILE_SIZE:
     return getFileSize();
+  case GET_BATTERY_STATE:
+    return scePowerIsBatteryCharging() ? 1 : 0;
+  case GET_BATTERY_LEVEL: {
+    int pct = scePowerGetBatteryLifePercent();
+    return pct < 0 ? 100 : pct;
+  }
   default:
     return 0;
   }
 }
 
-float CallStaticFloatMethodV(void *env, void *obj, int methodID,
+SFP float CallStaticFloatMethodV(void *env, void *obj, int methodID,
                              uintptr_t *args) {
   switch (methodID) {
   default:
@@ -772,6 +790,13 @@ void loadShader(int is_vertex, char *file) {
   free(code);
 }
 
+static void *main_thread(void *argp);
+static int main_thread_sce(SceSize args, void *argp) {
+  (void)args;
+  main_thread(argp);
+  return 0;
+}
+
 static void *main_thread(void *argp) {
   (void)argp;
 
@@ -807,7 +832,7 @@ static void *main_thread(void *argp) {
   int (*ff5_render)(void *, void *) = (void *)so_symbol(
       &ff5_mod,
       "Java_com_square_1enix_android_1googleplay_FFV_1GP_MainActivity_render");
-  int (*ff5_touch)(void *, void *, int, int, float, float) =
+  int (*ff5_touch)(void *, void *, int, int, float, float) SFP =
       (void *)so_symbol(&ff5_mod, "Java_com_square_1enix_android_1googleplay_"
                                   "FFV_1GP_MainActivity_touch");
   int (*ff5_init)(void *) = (void *)so_symbol(
@@ -1023,7 +1048,70 @@ int clock_gettime(clockid_t clk_id, struct timespec *tp) {
   return retval;
 }
 
+// softfp bridges for every floating-point import the game may resolve here.
+SFP static double sfp_acos(double x) { return acos(x); }
+SFP static double sfp_atan(double x) { return atan(x); }
+SFP static double sfp_atan2(double y, double x) { return atan2(y, x); }
+SFP static float sfp_atanf(float x) { return atanf(x); }
+SFP static float sfp_atan2f(float y, float x) { return atan2f(y, x); }
+SFP static double sfp_ceil(double x) { return ceil(x); }
+SFP static float sfp_ceilf(float x) { return ceilf(x); }
+SFP static double sfp_cos(double x) { return cos(x); }
+SFP static float sfp_cosf(float x) { return cosf(x); }
+SFP static double sfp_exp(double x) { return exp(x); }
+SFP static double sfp_floor(double x) { return floor(x); }
+SFP static float sfp_floorf(float x) { return floorf(x); }
+SFP static double sfp_ldexp(double x, int e) { return ldexp(x, e); }
+SFP static double sfp_log(double x) { return log(x); }
+SFP static float sfp_logf(float x) { return logf(x); }
+SFP static long sfp_lrint(double x) { return lrint(x); }
+SFP static long sfp_lrintf(float x) { return lrintf(x); }
+SFP static double sfp_pow(double x, double y) { return pow(x, y); }
+SFP static double sfp_rint(double x) { return rint(x); }
+SFP static float sfp_rintf(float x) { return rintf(x); }
+SFP static float sfp_roundf(float x) { return roundf(x); }
+SFP static double sfp_sin(double x) { return sin(x); }
+SFP static float sfp_sinf(float x) { return sinf(x); }
+SFP static void sfp_sincos(double x, double *s, double *c) { sincos(x, s, c); }
+SFP static double sfp_sqrt(double x) { return sqrt(x); }
+SFP static float sfp_sqrtf(float x) { return sqrtf(x); }
+SFP static double sfp_tan(double x) { return tan(x); }
+SFP static float sfp_tanf(float x) { return tanf(x); }
+SFP static double sfp_strtod(const char *s, char **end) { return strtod(s, end); }
+SFP static void sfp_glAlphaFunc(GLenum f, GLclampf r) { glAlphaFunc(f, r); }
+SFP static void sfp_glClearColor(GLclampf r, GLclampf g, GLclampf b,
+                                 GLclampf a) {
+  glClearColor(r, g, b, a);
+}
+SFP static void sfp_glClearDepthf(GLclampf d) { glClearDepthf(d); }
+SFP static void sfp_glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
+  glColor4f(r, g, b, a);
+}
+SFP static void sfp_glFogf(GLenum p, GLfloat v) { glFogf(p, v); }
+SFP static void sfp_glLineWidth(GLfloat w) { glLineWidth(w); }
+SFP static void sfp_glOrthof(GLfloat l, GLfloat r, GLfloat b, GLfloat t,
+                             GLfloat n, GLfloat f) {
+  glOrthof(l, r, b, t, n, f);
+}
+SFP static void sfp_glTranslatef(GLfloat x, GLfloat y, GLfloat z) {
+  glTranslatef(x, y, z);
+}
+
+// vitaGL's glFlush ends the current GXM scene without scheduling a new one,
+// so anything drawn later in the same frame is lost. The 1.2.5 build calls
+// glFlush mid-frame; vglSwapBuffers already submits the frame.
+static void glFlush_noop(void) {}
+
+// Unresolved imports point here instead of address 0, so an unexpected call
+// returns 0 instead of jumping to NULL.
+int missing_import_stub(void) { return 0; }
+
 static so_default_dynlib default_dynlib[] = {
+    // Imported by the Google Play 1.2.5 build of libff5lib.so
+    {"tan", (uintptr_t)&sfp_tan},
+    {"atan2", (uintptr_t)&sfp_atan2},
+    {"lrint", (uintptr_t)&sfp_lrint},
+    {"lrintf", (uintptr_t)&sfp_lrintf},
     {"AAssetManager_open", (uintptr_t)&AAssetManager_open},
     {"AAsset_close", (uintptr_t)&AAsset_close},
     {"AAssetManager_fromJava", (uintptr_t)&AAssetManager_fromJava},
@@ -1104,17 +1192,17 @@ static so_default_dynlib default_dynlib[] = {
     {"__stack_chk_fail", (uintptr_t)&__stack_chk_fail},
     {"__stack_chk_guard", (uintptr_t)&__stack_chk_guard_fake},
     {"abort", (uintptr_t)&abort},
-    {"atanf", (uintptr_t)&atan},
-    {"atan2f", (uintptr_t)&atan2f},
+    {"atanf", (uintptr_t)&sfp_atanf},
+    {"atan2f", (uintptr_t)&sfp_atan2f},
     {"atoi", (uintptr_t)&atoi},
     {"calloc", (uintptr_t)&calloc},
-    {"cos", (uintptr_t)&cos},
-    {"cosf", (uintptr_t)&cosf},
+    {"cos", (uintptr_t)&sfp_cos},
+    {"cosf", (uintptr_t)&sfp_cosf},
     {"dlopen", (uintptr_t)&ret1},
     {"dlsym", (uintptr_t)&ret1},
     {"dlclose", (uintptr_t)&ret1},
     {"fclose", (uintptr_t)&fclose},
-    {"floorf", (uintptr_t)&floorf},
+    {"floorf", (uintptr_t)&sfp_floorf},
     {"fopen", (uintptr_t)&fopen},
     {"fprintf", (uintptr_t)&fprintf},
     {"fread", (uintptr_t)&fread},
@@ -1123,11 +1211,11 @@ static so_default_dynlib default_dynlib[] = {
     {"ftell", (uintptr_t)&ftell},
     {"fwrite", (uintptr_t)&fwrite},
     {"gettimeofday", (uintptr_t)&gettimeofday},
-    {"glAlphaFunc", (uintptr_t)&glAlphaFunc},
+    {"glAlphaFunc", (uintptr_t)&sfp_glAlphaFunc},
     {"glBindTexture", (uintptr_t)&glBindTexture},
     {"glBlendFunc", (uintptr_t)&glBlendFunc},
     {"glClear", (uintptr_t)&glClear},
-    {"glClearColor", (uintptr_t)&glClearColor},
+    {"glClearColor", (uintptr_t)&sfp_glClearColor},
     {"glColor4ub", (uintptr_t)&glColor4ub},
     {"glColorPointer", (uintptr_t)&glColorPointer},
     {"glCullFace", (uintptr_t)&glCullFace},
@@ -1146,10 +1234,10 @@ static so_default_dynlib default_dynlib[] = {
     {"glLoadMatrixf", (uintptr_t)&glLoadMatrixf},
     {"glMatrixMode", (uintptr_t)&glMatrixMode},
     {"glMultMatrixf", (uintptr_t)&glMultMatrixf},
-    {"glOrthof", (uintptr_t)&glOrthof},
+    {"glOrthof", (uintptr_t)&sfp_glOrthof},
     {"glPopMatrix", (uintptr_t)&glPopMatrix},
     {"glPushMatrix", (uintptr_t)&glPushMatrix},
-    {"glTranslatef", (uintptr_t)&glTranslatef},
+    {"glTranslatef", (uintptr_t)&sfp_glTranslatef},
     {"glTexCoordPointer", (uintptr_t)&glTexCoordPointer},
     {"glTexImage2D", (uintptr_t)&glTexImage2D},
     {"glTexParameteri", (uintptr_t)&glTexParameteriHook},
@@ -1185,14 +1273,14 @@ static so_default_dynlib default_dynlib[] = {
     {"qsort", (uintptr_t)&qsort},
     {"raise", (uintptr_t)&raise},
     {"realloc", (uintptr_t)&realloc},
-    {"sin", (uintptr_t)&sin},
-    {"sinf", (uintptr_t)&sinf},
+    {"sin", (uintptr_t)&sfp_sin},
+    {"sinf", (uintptr_t)&sfp_sinf},
     {"slCreateEngine", (uintptr_t)&slCreateEngine},
     {"snprintf", (uintptr_t)&snprintf},
     {"srand48", (uintptr_t)&srand48},
     {"sprintf", (uintptr_t)&sprintf},
-    {"sqrt", (uintptr_t)&sqrt},
-    {"sqrtf", (uintptr_t)&sqrtf},
+    {"sqrt", (uintptr_t)&sfp_sqrt},
+    {"sqrtf", (uintptr_t)&sfp_sqrtf},
     {"strcat", (uintptr_t)&strcat},
     {"strchr", (uintptr_t)&strchr},
     {"strcmp", (uintptr_t)&strcmp},
@@ -1203,61 +1291,61 @@ static so_default_dynlib default_dynlib[] = {
     {"strncpy", (uintptr_t)&strncpy},
     {"strrchr", (uintptr_t)&strrchr},
     {"strtok", (uintptr_t)&strtok},
-    {"strtod", (uintptr_t)&strtod},
+    {"strtod", (uintptr_t)&sfp_strtod},
     {"strtol", (uintptr_t)&strtol},
-    {"tanf", (uintptr_t)&tanf},
+    {"tanf", (uintptr_t)&sfp_tanf},
     {"time", (uintptr_t)&time},
     {"usleep", (uintptr_t)&usleep},
     {"vsnprintf", (uintptr_t)&vsnprintf},
     {"__cxa_pure_virtual", (uintptr_t)&__cxa_pure_virtual},
-    {"glFogf", (uintptr_t)&glFogf},
+    {"glFogf", (uintptr_t)&sfp_glFogf},
     {"__aeabi_memclr4", (uintptr_t)&__aeabi_memclr4},
     {"__aeabi_memmove", (uintptr_t)&__aeabi_memmove},
     {"__aeabi_memclr8", (uintptr_t)&__aeabi_memclr8},
     {"__aeabi_memcpy", (uintptr_t)&__aeabi_memcpy},
     {"__aeabi_memmove4", (uintptr_t)&__aeabi_memmove4},
     {"__aeabi_memmove8", (uintptr_t)&__aeabi_memmove8},
-    {"rint", (uintptr_t)&rint},
+    {"rint", (uintptr_t)&sfp_rint},
     {"__aeabi_memcpy4", (uintptr_t)&__aeabi_memcpy4},
-    {"atan", (uintptr_t)&atan},
-    {"floor", (uintptr_t)&floor},
+    {"atan", (uintptr_t)&sfp_atan},
+    {"floor", (uintptr_t)&sfp_floor},
     {"exit", (uintptr_t)&exit},
     {"toupper", (uintptr_t)&toupper},
-    {"exp", (uintptr_t)&exp},
-    {"acos", (uintptr_t)&acos},
-    {"log", (uintptr_t)&log},
-    {"sincos", (uintptr_t)&sincos},
-    {"ceil", (uintptr_t)&ceil},
-    {"ldexp", (uintptr_t)&ldexp},
-    {"pow", (uintptr_t)&pow},
-    {"rintf", (uintptr_t)&rintf},
+    {"exp", (uintptr_t)&sfp_exp},
+    {"acos", (uintptr_t)&sfp_acos},
+    {"log", (uintptr_t)&sfp_log},
+    {"sincos", (uintptr_t)&sfp_sincos},
+    {"ceil", (uintptr_t)&sfp_ceil},
+    {"ldexp", (uintptr_t)&sfp_ldexp},
+    {"pow", (uintptr_t)&sfp_pow},
+    {"rintf", (uintptr_t)&sfp_rintf},
     {"__aeabi_memcpy8", (uintptr_t)&__aeabi_memcpy8},
     {"__aeabi_memclr", (uintptr_t)&__aeabi_memclr},
     {"fgetpos", (uintptr_t)&fgetpos},
     {"__cxa_pure_virtual", (uintptr_t)&__cxa_pure_virtual},
     {"glGetString", (uintptr_t)&glGetString},
-    {"glFlush", (uintptr_t)&glFlush},
+    {"glFlush", (uintptr_t)&glFlush_noop},
     {"glFinish", (uintptr_t)&glFinish},
     {"glViewport", (uintptr_t)&glViewport},
     {"glScissor", (uintptr_t)&glScissor},
-    {"glColor4f", (uintptr_t)&glColor4f},
-    {"glClearDepthf", (uintptr_t)&glClearDepthf},
+    {"glColor4f", (uintptr_t)&sfp_glColor4f},
+    {"glClearDepthf", (uintptr_t)&sfp_glClearDepthf},
     {"glTexEnvi", (uintptr_t)&glTexEnvi},
     {"glTexEnvfv", (uintptr_t)&glTexEnvfv},
-    {"glFogf", (uintptr_t)&glFogf},
+    {"glFogf", (uintptr_t)&sfp_glFogf},
     {"glFogfv", (uintptr_t)&glFogfv},
     {"glNormalPointer", (uintptr_t)&glNormalPointer},
     {"glDrawElements", (uintptr_t)&glDrawElements},
-    {"glLineWidth", (uintptr_t)&glLineWidth},
+    {"glLineWidth", (uintptr_t)&sfp_glLineWidth},
     {"gettid", (uintptr_t)&gettid},
-    {"logf", (uintptr_t)&logf},
+    {"logf", (uintptr_t)&sfp_logf},
     {"glDeleteFramebuffers", (uintptr_t)&glDeleteFramebuffers},
     {"glDeleteRenderbuffers", (uintptr_t)&glDeleteRenderbuffers},
     {"glCompressedTexImage2D", (uintptr_t)&glCompressedTexImage2D},
     {"glIsTexture", (uintptr_t)&glIsTexture},
     {"__cxa_guard_acquire", (uintptr_t)&__cxa_guard_acquire},
     {"__cxa_guard_release", (uintptr_t)&__cxa_guard_release},
-    {"ceilf", (uintptr_t)&ceilf},
+    {"ceilf", (uintptr_t)&sfp_ceilf},
     {"glBindFramebuffer", (uintptr_t)&glBindFramebuffer},
     {"glCheckFramebufferStatus", (uintptr_t)&glCheckFramebufferStatus},
     {"clock_gettime", (uintptr_t)&clock_gettime},
@@ -1267,7 +1355,7 @@ static so_default_dynlib default_dynlib[] = {
     {"__aeabi_memset4", (uintptr_t)&__aeabi_memset4},
     {"strstr", (uintptr_t)&strstr},
     {"gmtime", (uintptr_t)&gmtime},
-    {"roundf", (uintptr_t)&roundf},
+    {"roundf", (uintptr_t)&sfp_roundf},
     {"open", (uintptr_t)&open},
     {"close", (uintptr_t)&close},
     {"puts", (uintptr_t)&puts},
@@ -1328,21 +1416,14 @@ int main(int argc, char *argv[]) {
 
   so_initialize(&ff5_mod);
 
-  // OpenSLES condition waits require the thread state set up by pthread_create.
-  pthread_t thread;
-  pthread_attr_t attr;
-  int ret = pthread_attr_init(&attr);
-  if (ret != 0)
-    fatal_error("Error initializing main thread attributes: %d.", ret);
-
-  ret = pthread_attr_setstacksize(&attr, 1024 * 1024);
-  if (ret == 0)
-    ret = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-  if (ret == 0)
-    ret = pthread_create(&thread, &attr, main_thread, NULL);
-  pthread_attr_destroy(&attr);
-  if (ret != 0)
-    fatal_error("Error creating main thread: %d.", ret);
+  // Render from a native SCE thread, as v1.0 did. OpenSLES is built with its
+  // native SCE threading backend, so the game thread no longer needs pthread
+  // state for OpenSLES condition waits (the reason v1.1 used pthread_create).
+  SceUID thid = sceKernelCreateThread("main_thread", main_thread_sce, 0x40,
+                                      1024 * 1024, 0, 0, NULL);
+  if (thid < 0)
+    fatal_error("Error creating main thread: 0x%08x.", (unsigned)thid);
+  sceKernelStartThread(thid, 0, NULL);
 
   return sceKernelExitDeleteThread(0);
 }

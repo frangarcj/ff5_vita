@@ -26,6 +26,8 @@
 
 static so_module *head = NULL, *tail = NULL;
 
+extern int missing_import_stub(void);
+
 void hook_thumb(uintptr_t addr, uintptr_t dst) {
   if (addr == 0)
     return;
@@ -323,9 +325,8 @@ int so_resolve(so_module *mod, so_default_dynlib *default_dynlib, int size_defau
           }
 
           if (!resolved) {
-            //printf("Missing: %s\n", mod->dynstr + sym->st_name);
-            //printf("{\"%s\", (uintptr_t)&%s},\n",mod->dynstr + sym->st_name, mod->dynstr + sym->st_name);
-
+            // Never leave an import pointing at address 0.
+            *ptr = (uintptr_t)&missing_import_stub;
           }
         }
 
